@@ -1,0 +1,25 @@
+{
+  "documents": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+      "resultType": "complete",
+      "ttlMs": 0,
+      "cacheScope": "private",
+      "tools": [
+        {"name": "read", "inputSchema": {"type": "object"}},
+        {"name": "search", "inputSchema": {"type": "object"}}
+      ]
+    }
+  },
+  "tickets": {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "result": {
+      "resultType": "complete",
+      "ttlMs": 0,
+      "cacheScope": "private",
+      "tools": [{"name": "read", "inputSchema": {"type": "object"}}]
+    }
+  }
+}

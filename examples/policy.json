@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1,
+  "scope": "support-triage-demo",
+  "allow": [{"server": "documents", "tool": "read"}]
+}

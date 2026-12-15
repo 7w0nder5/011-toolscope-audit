@@ -1,0 +1,141 @@
+from copy import deepcopy
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+from toolscope_audit import audit, InputError, load, METHOD, OP, SERVER, TOOL
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class AuditTests(unittest.TestCase):
+    def setUp(self):
+        self.catalog, self.trace, self.policy = (
+            load(ROOT / "examples" / f"{kind}.json", kind)
+            for kind in ("catalog", "trace", "policy")
+        )
+        self.spans = self.trace["resourceSpans"][0]["scopeSpans"][0]["spans"]
+
+    def run_audit(self):
+        return audit(self.catalog, self.trace, self.policy)
+
+    def test_same_tool_on_two_servers_is_not_same_permission(self):
+        status, report = self.run_audit()
+        self.assertEqual(status, 1)
+        self.assertEqual(report["observedWithoutApproval"], [{"server": "tickets", "tool": "read", "spans": 1}])
+        self.assertEqual(report["exposedWithoutObservation"], [{"server": "documents", "tool": "search"}])
+
+    def test_approved_observation_passes_even_if_other_tools_are_exposed(self):
+        self.spans.pop()
+        status, report = self.run_audit()
+        self.assertEqual(status, 0)
+        self.assertEqual(report["observedWithoutApproval"], [])
+        self.assertEqual(len(report["exposedWithoutObservation"]), 2)
+        self.assertEqual(len(report["exposedWithoutApproval"]), 2)
+
+    def test_native_mcp_span_does_not_require_recommended_genai_operation(self):
+        original = self.run_audit()
+        self.spans[0]["attributes"][0] = {"key": METHOD, "value": {"stringValue": "tools/call"}}
+        self.assertEqual(self.run_audit(), original)
+        self.spans[0]["attributes"][0]["value"]["stringValue"] = "tools/list"
+        with self.assertRaisesRegex(InputError, "conflicting MCP tool execution markers"):
+            self.run_audit()
+
+    def test_no_tool_evidence_is_not_a_pass(self):
+        self.spans[:] = [{"attributes": [{"key": OP, "value": {"stringValue": "chat"}}]}]
+        status, report = self.run_audit()
+        self.assertEqual(status, 2)
+        self.assertEqual(report["evidence"]["incompleteReasons"], ["no_attributed_tool_spans"])
+
+    def test_missing_server_is_incomplete_but_keeps_known_violation(self):
+        self.spans[0]["attributes"] = [a for a in self.spans[0]["attributes"] if a["key"] != SERVER]
+        status, report = self.run_audit()
+        self.assertEqual(status, 2)
+        self.assertEqual(report["evidence"]["unattributedToolSpans"], 1)
+        self.assertEqual(report["observedWithoutApproval"][0]["server"], "tickets")
+
+    def test_missing_catalog_entry_and_case_sensitive_identity(self):
+        for attr in self.spans[0]["attributes"]:
+            if attr["key"] == TOOL:
+                attr["value"]["stringValue"] = "Read"
+        status, report = self.run_audit()
+        self.assertEqual(status, 2)
+        self.assertEqual(report["observedNotInCatalog"], [{"server": "documents", "tool": "Read", "spans": 1}])
+
+    def test_same_span_deduplicated_only_on_otlp_ids(self):
+        duplicate = deepcopy(self.spans[0])
+        duplicate["traceId"] = duplicate["traceId"].upper()
+        self.spans.append(duplicate)
+        self.assertEqual(self.run_audit()[1]["evidence"]["uniqueToolSpans"], 2)
+        duplicate["attributes"][-1]["value"]["stringValue"] = "tickets"
+        with self.assertRaisesRegex(InputError, "conflicting duplicate"):
+            self.run_audit()
+
+    def test_bad_attribution_is_not_silently_ignored(self):
+        self.spans[0]["attributes"].append(deepcopy(self.spans[0]["attributes"][0]))
+        with self.assertRaisesRegex(InputError, "duplicate audit span attribute"):
+            self.run_audit()
+
+    def test_partial_catalog_is_rejected(self):
+        self.catalog["documents"]["result"]["nextCursor"] = "page-2"
+        with self.assertRaisesRegex(InputError, "complete and unpaginated"):
+            self.run_audit()
+
+    def test_catalog_requires_versioned_complete_shape(self):
+        result = self.catalog["documents"]["result"]
+        for key in ("resultType", "ttlMs", "cacheScope"):
+            with self.subTest(key=key):
+                saved = result.pop(key)
+                with self.assertRaises(InputError):
+                    self.run_audit()
+                result[key] = saved
+        result["tools"][0]["inputSchema"]["type"] = "array"
+        with self.assertRaisesRegex(InputError, "root type"):
+            self.run_audit()
+
+    def test_duplicate_json_keys_and_invalid_utf8_are_rejected(self):
+        with TemporaryDirectory() as directory:
+            file = Path(directory) / "invalid.json"
+            for contents in (b'{"x":1,"x":2}', b'{"x":NaN}', b'"\xff"'):
+                with self.subTest(contents=contents):
+                    file.write_bytes(contents)
+                    with self.assertRaises(InputError):
+                        load(file, "test")
+
+    def test_policy_rejects_unknown_fields_and_duplicate_grants(self):
+        policy = deepcopy(self.policy)
+        self.policy["Scope"] = self.policy["scope"]
+        with self.assertRaises(InputError):
+            self.run_audit()
+        self.policy = policy
+        self.policy["allow"].append(deepcopy(policy["allow"][0]))
+        with self.assertRaisesRegex(InputError, "duplicate policy tool"):
+            self.run_audit()
+
+    def test_tool_payloads_excluded_and_output_independent_of_order(self):
+        before = self.run_audit()
+        self.spans[0]["attributes"].append({"key": "gen_ai.tool.call.arguments",
+                                            "value": {"stringValue": "private-value"}})
+        self.spans.reverse()
+        after = self.run_audit()
+        self.assertEqual(before, after)
+        self.assertNotIn("private-value", json.dumps(after))
+
+    def test_cli_status_and_channels(self):
+        cmd = [sys.executable, str(ROOT / "toolscope_audit.py")]
+        for kind in ("catalog", "trace", "policy"):
+            cmd.extend((f"--{kind}", str(ROOT / "examples" / f"{kind}.json")))
+        result = subprocess.run(cmd, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertFalse(result.stderr)
+        self.assertEqual(json.loads(result.stdout), self.run_audit()[1])
+        cmd[-1] += ".absent"
+        result = subprocess.run(cmd, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(result.stdout)
+        self.assertIn(b"policy:", result.stderr)
+        self.assertNotIn(b".absent", result.stderr)
