@@ -1,0 +1,47 @@
+# ToolScope Audit
+
+An offline CI check for AI agents using MCP tools. Compare a tool catalog, an approved policy, and an OpenTelemetry trace export to find tool executions that the policy did not approve, and exposed tools that this sample did not exercise.
+
+[中文说明](README.zh-CN.md)
+
+## Run it
+
+Python 3.10+; no dependencies, service, API keys, or network access. From this repository:
+
+```sh
+python toolscope_audit.py --catalog examples/catalog.json --trace examples/trace.json --policy examples/policy.json
+```
+
+The synthetic example exits `1`: `documents/read` is approved, `tickets/read` is not, and `documents/search` is exposed but unobserved. Tool names are compared exactly together with their server IDs, so two servers can expose `read` without sharing an authorization.
+
+## Prepare the three inputs
+
+Capture all three for **one workload, environment and authorization context**, within an appropriate observation window. The policy scope labels this selection; the program cannot prove that the files actually share it.
+
+| Input | Exact v1 contract |
+| --- | --- |
+| `--catalog` | An object mapping caller-assigned server IDs to complete JSON-RPC 2.0 `tools/list` exports in the MCP `2026-07-28` response shape. Requires `id`, `resultType: "complete"`, nonnegative integer `ttlMs`, `cacheScope` (`public` or `private`), `tools`, and each tool's `name` and `inputSchema` with root `type: "object"`. A `nextCursor` member is rejected; exporters must first collect all pages into a complete inventory. Older response shapes are not auto-detected. |
+| `--trace` | One OTLP JSON trace payload with `resourceSpans` → `scopeSpans` → `spans`. Accepts native MCP `mcp.method.name` = `tools/call` or a GenAI `gen_ai.operation.name` = `execute_tool` span without an MCP method. When both markers are present they must agree. The tool name is `gen_ai.tool.name`; attach the **custom** attribute `toolscope.audit.server_id` to relevant tool execution spans, equal to the catalog server ID. Use OTLP `stringValue` for each attribute. Export the relevant MCP workload only. |
+| `--policy` | `{ "schemaVersion": 1, "scope": "support-triage", "allow": [{ "server": "documents", "tool": "read" }] }`. Exact keys only; an empty `allow` explicitly approves no tools. |
+
+Use the server identity from the client instrumentation that actually dispatches a call. Do not derive it from the human-readable span name or guess it from the tool name. No vendor-specific field fallbacks are applied. Valid tool spans use OTLP hexadecimal trace and span IDs; repeat copies of the same identified span and attribution are counted once. Conflicting copies fail validation. An execution span without a server ID or tool name is reported as unattributed. Failed executions still count as observations: this audit does not prove the tool succeeded.
+
+Identity labels are printable nonempty strings no longer than 256 characters with no leading or trailing whitespace. Inputs are UTF-8 JSON files, each up to 32 MiB. Duplicate JSON members, duplicate catalog/policy entries, and malformed required structures are rejected. This is a validator for the consumed subset, not a general OTLP or MCP validator.
+
+References: [MCP tools protocol](https://modelcontextprotocol.io/specification/2026-07-28/server/tools), [OTLP JSON encoding](https://opentelemetry.io/docs/specs/otlp/#json-protobuf-encoding), [OTel MCP conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/mcp.md), [OTel tool execution conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/execute-tool.md).
+
+## Read the report
+
+Machine-readable JSON is written to stdout, consistently sorted by server and tool. Use `observedTools` as evidence for a policy review, not as an automatic replacement for the approved policy.
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | No violation in the attributed observations against the supplied policy. |
+| `1` | At least one attributed observation is outside the approved policy. |
+| `2` | Input error (stderr, no report), or incomplete evidence (report still emitted). Incomplete means no attributable executions, unattributed executions, or attributed observations absent from the catalog. It takes precedence over `1`; known violations stay in the report. |
+
+`exposedWithoutObservation`, `exposedWithoutApproval` and `approvedNotInCatalog` are review lists, not CI violations. The policy is an execution allowlist, not a declaration of which tools the server is permitted to advertise. Only identifiers and counts enter the report: tool arguments, outputs, descriptions and raw span payloads are not copied. Identifiers themselves can still be sensitive. Keep input files and reports private where appropriate.
+
+Sampling, an incorrect scope, missing instrumentation, a forged export, or a stale catalog can all hide or misattribute behavior. A clean report means only that the supplied evidence did not show a violation. The tool neither invokes MCP tools nor changes any live policy.
+
+Run tests with `python -B -m unittest discover -s tests -v`. [MIT license](LICENSE).
