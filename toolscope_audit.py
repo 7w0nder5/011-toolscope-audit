@@ -147,10 +147,10 @@ def observe_traces(traces):
     total = 0
     spans = (span for trace in traces for span in iter_spans(trace))
     for span in spans:
-        fields = span_fields(span)
         total += 1
         require(total <= MAX_SPANS,
                 f"trace files exceed {MAX_SPANS} spans")
+        fields = span_fields(span)
         method = fields.get(METHOD)
         operation = fields.get(OP)
         if method != "tools/call" and operation != "execute_tool" and SERVER not in fields:
@@ -206,6 +206,19 @@ def audit_traces(catalog, traces, policy):
     }
 
 
+def load_trace_files(paths):
+    seen = set()
+    for path in paths:
+        try:
+            resolved = path.resolve(strict=True)
+        except OSError:
+            yield load(path, "trace")
+            continue
+        require(resolved not in seen, "trace: duplicate trace file")
+        seen.add(resolved)
+        yield load(path, "trace")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", required=True, type=Path)
@@ -214,7 +227,7 @@ def main(argv=None):
     parser.add_argument("--policy", required=True, type=Path)
     args = parser.parse_args(argv)
     try:
-        traces = (load(path, "trace") for path in args.trace)
+        traces = load_trace_files(args.trace)
         status, report = audit_traces(load(args.catalog, "catalog"), traces,
                                       load(args.policy, "policy"))
     except InputError as exc:

@@ -110,6 +110,16 @@ class AuditTests(unittest.TestCase):
         with self.assertRaisesRegex(InputError, f"exceed {MAX_SPANS} spans"):
             observe_traces((first, second))
 
+    def test_span_limit_precedes_validation_of_over_limit_content(self):
+        at_limit = {
+            "resourceSpans": [{"scopeSpans": [{"spans": [{}] * MAX_SPANS}]}]
+        }
+        malformed_overflow = {
+            "resourceSpans": [{"scopeSpans": [{"spans": [{"attributes": "invalid"}]}]}]
+        }
+        with self.assertRaisesRegex(InputError, f"exceed {MAX_SPANS} spans"):
+            observe_traces((at_limit, malformed_overflow))
+
     def test_bad_attribution_is_not_silently_ignored(self):
         self.spans[0]["attributes"].append(deepcopy(self.spans[0]["attributes"][0]))
         with self.assertRaisesRegex(InputError, "duplicate audit span attribute"):
@@ -186,6 +196,23 @@ class AuditTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertFalse(result.stdout)
             self.assertIn(b"conflicting duplicate", result.stderr)
+
+    def test_repeating_the_same_trace_file_is_rejected(self):
+        trace = str(ROOT / "examples/trace.json")
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "toolscope_audit.py"),
+             "--catalog", str(ROOT / "examples/catalog.json"),
+             "--policy", str(ROOT / "examples/policy.json"),
+             "--trace", trace, "--trace", trace],
+            capture_output=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(result.stdout)
+        self.assertEqual(
+            result.stderr.rstrip(b"\r\n"),
+            b"toolscope-audit: trace: duplicate trace file",
+        )
 
     def test_cli_status_and_channels(self):
         cmd = [sys.executable, str(ROOT / "toolscope_audit.py")]

@@ -14,7 +14,7 @@ python toolscope_audit.py --catalog examples/catalog.json --trace examples/trace
 
 示例故意返回 `1`：`documents/read` 已获批准，`tickets/read` 没有。工具同名并不代表授权相同。`documents/search` 没出现在样本里，只列为人工审查项。
 
-如果一次评估跨了两个日志文件，同一份授权清单下可以重复传入 `--trace`。例如在命令中使用 `--trace first.json --trace second.json`。程序逐份读取，`inputSpans` 保留原始总数，`uniqueToolSpans` 会跨文件去重。同一对 trace ID 和 span ID 的工具归属冲突时，程序返回 `2`，不输出部分报告。
+如果一次评估跨了两个日志文件，同一份授权清单下可以重复传入 `--trace`。例如在命令中使用 `--trace first.json --trace second.json`。每个参数必须指向不同的解析后文件；重复传入同一文件会虚增 `inputSpans`，因此会被拒绝。程序逐份读取，`inputSpans` 保留原始总数，`uniqueToolSpans` 会跨文件去重。同一对 trace ID 和 span ID 的工具归属冲突时，程序返回 `2`，不输出部分报告。
 
 目录需提供每台服务器完整、未分页的 `tools/list` 响应；轨迹使用 OTLP JSON。每个输入文件最多 32 MiB，一次运行的全部轨迹合计最多 100,000 个 span。对 MCP 工具执行 span，采集端必须显式写入自定义属性 `toolscope.audit.server_id`，其值与目录里的服务器 ID 完全一致。工具名来自 `gen_ai.tool.name`，操作由 `mcp.method.name` 或 `gen_ai.operation.name` 标识。请确保所有输入属于同一工作流、环境和授权身份；工具不会猜测或验证它们在现实中是否同源。[精确输入契约](README.md#prepare-the-three-inputs)
 
