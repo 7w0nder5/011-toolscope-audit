@@ -6,7 +6,17 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from toolscope_audit import audit, InputError, load, METHOD, OP, SERVER, TOOL
+from toolscope_audit import (
+    audit,
+    InputError,
+    load,
+    MAX_SPANS,
+    METHOD,
+    observe_traces,
+    OP,
+    SERVER,
+    TOOL,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -75,6 +85,31 @@ class AuditTests(unittest.TestCase):
         with self.assertRaisesRegex(InputError, "conflicting duplicate"):
             self.run_audit()
 
+    def test_multiple_resource_and_scope_groups_are_combined(self):
+        second = deepcopy(self.spans[0])
+        second["traceId"] = "3" * 32
+        second["spanId"] = "4" * 16
+        self.trace["resourceSpans"].append({"scopeSpans": [{"spans": [second]}]})
+        status, report = self.run_audit()
+        self.assertEqual(status, 1)
+        self.assertEqual(report["evidence"]["inputSpans"], 3)
+        self.assertEqual(
+            report["observedTools"],
+            [
+                {"server": "documents", "tool": "read", "spans": 2},
+                {"server": "tickets", "tool": "read", "spans": 1},
+            ],
+        )
+
+    def test_span_limit_is_aggregate_across_trace_files(self):
+        first_count = MAX_SPANS // 2
+        first = {"resourceSpans": [{"scopeSpans": [{"spans": [{}] * first_count}]}]}
+        second = {
+            "resourceSpans": [{"scopeSpans": [{"spans": [{}] * (MAX_SPANS - first_count + 1)}]}]
+        }
+        with self.assertRaisesRegex(InputError, f"exceed {MAX_SPANS} spans"):
+            observe_traces((first, second))
+
     def test_bad_attribution_is_not_silently_ignored(self):
         self.spans[0]["attributes"].append(deepcopy(self.spans[0]["attributes"][0]))
         with self.assertRaisesRegex(InputError, "duplicate audit span attribute"):
@@ -124,6 +159,33 @@ class AuditTests(unittest.TestCase):
         after = self.run_audit()
         self.assertEqual(before, after)
         self.assertNotIn("private-value", json.dumps(after))
+
+    def test_overlapping_exports_count_once_and_conflicts_fail_closed(self):
+        cmd = [sys.executable, str(ROOT / "toolscope_audit.py"),
+               "--catalog", str(ROOT / "examples/catalog.json"),
+               "--policy", str(ROOT / "examples/policy.json"),
+               "--trace", str(ROOT / "examples/trace.json")]
+        with TemporaryDirectory() as directory:
+            second = Path(directory) / "later.json"
+            cmd.extend(["--trace", str(second)])
+            self.spans.pop()
+            extra = deepcopy(self.spans[0])
+            extra["spanId"] = "3" * 16
+            self.spans.append(extra)
+            second.write_text(json.dumps(self.trace), encoding="utf-8")
+            result = subprocess.run(cmd, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["evidence"]["inputSpans"], 4)
+            self.assertEqual(report["evidence"]["uniqueToolSpans"], 3)
+            self.assertEqual(report["observedTools"][0]["spans"], 2)
+
+            self.spans[0]["attributes"][-1]["value"]["stringValue"] = "tickets"
+            second.write_text(json.dumps(self.trace), encoding="utf-8")
+            result = subprocess.run(cmd, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 2)
+            self.assertFalse(result.stdout)
+            self.assertIn(b"conflicting duplicate", result.stderr)
 
     def test_cli_status_and_channels(self):
         cmd = [sys.executable, str(ROOT / "toolscope_audit.py")]

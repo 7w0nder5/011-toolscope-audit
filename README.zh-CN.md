@@ -1,6 +1,10 @@
 # ToolScope Audit：从调用轨迹审查 Agent 工具权限
 
-对照三份本地文件：MCP 工具目录、批准清单、OpenTelemetry 轨迹。它找出**已观察到但未获批准**的工具执行，以及**已暴露但样本内未观察到**的工具。不联网、不调用工具，也不修改权限。
+对照本地的 MCP 工具目录、批准清单和 OpenTelemetry 轨迹，找出已观察到但未获批准的工具执行，以及已暴露但样本内未观察到的工具。程序不联网、不调用工具，也不修改权限。
+
+## 适用场景
+
+可以在 Agent 评估结束后的 CI、扩大工具授权前的审查，以及需要复现 MCP 调用清单的事件复盘中运行 ToolScope Audit。一个轨迹文件可包含多个 OTLP resource 和 instrumentation scope 分组；程序会合并其中的 span，并按 trace ID 与 span ID 去重重复导出。
 
 Python 3.10+，无第三方依赖。在仓库目录运行：
 
@@ -10,7 +14,9 @@ python toolscope_audit.py --catalog examples/catalog.json --trace examples/trace
 
 示例故意返回 `1`：`documents/read` 已获批准，`tickets/read` 没有。工具同名并不代表授权相同。`documents/search` 没出现在样本里，只列为人工审查项。
 
-目录需提供每台服务器完整、未分页的 `tools/list` 响应；轨迹使用 OTLP JSON。对 MCP 工具执行 span，采集端必须显式写入自定义属性 `toolscope.audit.server_id`，其值与目录里的服务器 ID 完全一致。工具名来自 `gen_ai.tool.name`，操作由 `mcp.method.name` 或 `gen_ai.operation.name` 标识。请为同一工作流、环境和授权身份准备这三份数据；工具不会猜测或验证它们在现实中是否同源。[精确输入契约](README.md#prepare-the-three-inputs)
+如果一次评估跨了两个日志文件，同一份授权清单下可以重复传入 `--trace`。例如在命令中使用 `--trace first.json --trace second.json`。程序逐份读取，`inputSpans` 保留原始总数，`uniqueToolSpans` 会跨文件去重。同一对 trace ID 和 span ID 的工具归属冲突时，程序返回 `2`，不输出部分报告。
+
+目录需提供每台服务器完整、未分页的 `tools/list` 响应；轨迹使用 OTLP JSON。每个输入文件最多 32 MiB，一次运行的全部轨迹合计最多 100,000 个 span。对 MCP 工具执行 span，采集端必须显式写入自定义属性 `toolscope.audit.server_id`，其值与目录里的服务器 ID 完全一致。工具名来自 `gen_ai.tool.name`，操作由 `mcp.method.name` 或 `gen_ai.operation.name` 标识。请确保所有输入属于同一工作流、环境和授权身份；工具不会猜测或验证它们在现实中是否同源。[精确输入契约](README.md#prepare-the-three-inputs)
 
 - `0`：给定样本未观察到不符合批准清单的执行。
 - `1`：观察到至少一项未获批准的执行。

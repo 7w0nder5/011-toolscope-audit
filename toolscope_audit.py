@@ -9,6 +9,7 @@ import sys
 
 
 LIMIT = 32 * 1024 * 1024
+MAX_SPANS = 100_000
 OP = "gen_ai.operation.name"
 METHOD = "mcp.method.name"
 TOOL = "gen_ai.tool.name"
@@ -127,42 +128,59 @@ def hex_id(value, length):
     return value.lower()
 
 
-def observe(value):
+def iter_spans(value):
     trace = obj(value, "trace must be an OTLP JSON object")
-    seen = {}
-    total = 0
     for resource in array(trace.get("resourceSpans"), "trace requires a resourceSpans array"):
         resource = obj(resource, "resourceSpans entry must be an object")
         for scope in array(resource.get("scopeSpans", []), "scopeSpans must be an array"):
             scope = obj(scope, "scopeSpans entry must be an object")
             for span in array(scope.get("spans", []), "spans must be an array"):
-                span = obj(span, "span must be an object")
-                fields = span_fields(span)
-                total += 1
-                method = fields.get(METHOD)
-                operation = fields.get(OP)
-                if method != "tools/call" and operation != "execute_tool" and SERVER not in fields:
-                    continue
-                require((method == "tools/call" and operation in (None, "execute_tool"))
-                        or (method is None and operation == "execute_tool"),
-                        "conflicting MCP tool execution markers")
-                identity = (hex_id(span.get("traceId"), 32), hex_id(span.get("spanId"), 16))
-                key = (fields.get(SERVER), fields.get(TOOL))
-                require(identity not in seen or seen[identity] == key, "conflicting duplicate tool span")
-                seen[identity] = key
+                yield obj(span, "span must be an object")
+
+
+def observe(value):
+    return observe_traces((value,))
+
+
+def observe_traces(traces):
+    seen = {}
+    total = 0
+    spans = (span for trace in traces for span in iter_spans(trace))
+    for span in spans:
+        fields = span_fields(span)
+        total += 1
+        require(total <= MAX_SPANS,
+                f"trace files exceed {MAX_SPANS} spans")
+        method = fields.get(METHOD)
+        operation = fields.get(OP)
+        if method != "tools/call" and operation != "execute_tool" and SERVER not in fields:
+            continue
+        require((method == "tools/call" and operation in (None, "execute_tool"))
+                or (method is None and operation == "execute_tool"),
+                "conflicting MCP tool execution markers")
+        identity = (hex_id(span.get("traceId"), 32), hex_id(span.get("spanId"), 16))
+        key = (fields.get(SERVER), fields.get(TOOL))
+        require(identity not in seen or seen[identity] == key, "conflicting duplicate tool span")
+        seen[identity] = key
     observed = Counter(key for key in seen.values() if None not in key)
     return observed, len(seen) - sum(observed.values()), total
 
 
+def report_rows(keys, observed, counts=False):
+    return [dict(server=server, tool=tool,
+                 **({"spans": observed[server, tool]} if counts else {}))
+            for server, tool in sorted(keys)]
+
+
 def audit(catalog, trace, policy):
+    return audit_traces(catalog, (trace,), policy)
+
+
+def audit_traces(catalog, traces, policy):
     exposed = parse_catalog(catalog)
     scope, allowed = parse_policy(policy)
-    observed, unattributed, total = observe(trace)
+    observed, unattributed, total = observe_traces(traces)
     known = set(observed)
-
-    def rows(keys, counts=False):
-        return [dict(server=server, tool=tool, **({"spans": observed[server, tool]} if counts else {}))
-                for server, tool in sorted(keys)]
 
     reasons = []
     if unattributed:
@@ -179,23 +197,26 @@ def audit(catalog, trace, policy):
         "status": ("no_observed_violation", "observed_violation", "incomplete_evidence")[status],
         "evidence": {"inputSpans": total, "uniqueToolSpans": sum(observed.values()) + unattributed,
                      "unattributedToolSpans": unattributed, "incompleteReasons": reasons},
-        "observedTools": rows(known, counts=True),
-        "observedWithoutApproval": rows(violations, counts=True),
-        "observedNotInCatalog": rows(known - exposed, counts=True),
-        "exposedWithoutObservation": rows(exposed - known),
-        "exposedWithoutApproval": rows(exposed - allowed),
-        "approvedNotInCatalog": rows(allowed - exposed),
+        "observedTools": report_rows(known, observed, counts=True),
+        "observedWithoutApproval": report_rows(violations, observed, counts=True),
+        "observedNotInCatalog": report_rows(known - exposed, observed, counts=True),
+        "exposedWithoutObservation": report_rows(exposed - known, observed),
+        "exposedWithoutApproval": report_rows(exposed - allowed, observed),
+        "approvedNotInCatalog": report_rows(allowed - exposed, observed),
     }
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    for kind in ("catalog", "trace", "policy"):
-        parser.add_argument(f"--{kind}", required=True, type=Path)
+    parser.add_argument("--catalog", required=True, type=Path)
+    parser.add_argument("--trace", required=True, type=Path, action="append",
+                        help="OTLP JSON file. Repeat for exports in the same policy scope.")
+    parser.add_argument("--policy", required=True, type=Path)
     args = parser.parse_args(argv)
     try:
-        status, report = audit(load(args.catalog, "catalog"), load(args.trace, "trace"),
-                               load(args.policy, "policy"))
+        traces = (load(path, "trace") for path in args.trace)
+        status, report = audit_traces(load(args.catalog, "catalog"), traces,
+                                      load(args.policy, "policy"))
     except InputError as exc:
         print(f"toolscope-audit: {exc}", file=sys.stderr)
         return 2

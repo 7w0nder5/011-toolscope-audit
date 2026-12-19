@@ -4,6 +4,10 @@ An offline CI check for AI agents using MCP tools. Compare a tool catalog, an ap
 
 [中文说明](README.zh-CN.md)
 
+## When to use it
+
+Run ToolScope Audit in CI after an agent evaluation, before approving a broader tool policy, or during an incident review that needs a reproducible list of observed MCP calls. A single trace file may contain multiple OTLP resource and instrumentation-scope groups; the audit combines their spans and deduplicates repeated exports by trace and span ID.
+
 ## Run it
 
 Python 3.10+; no dependencies, service, API keys, or network access. From this repository:
@@ -14,19 +18,29 @@ python toolscope_audit.py --catalog examples/catalog.json --trace examples/trace
 
 The synthetic example exits `1`: `documents/read` is approved, `tickets/read` is not, and `documents/search` is exposed but unobserved. Tool names are compared exactly together with their server IDs, so two servers can expose `read` without sharing an authorization.
 
+## Review overlapping exports
+
+If an evaluation crosses a log rotation, pass `--trace` once per export. Keep the catalog and approval scope the same for all files.
+
+```sh
+python toolscope_audit.py --catalog examples/catalog.json --policy examples/policy.json --trace first.json --trace second.json
+```
+
+Each file is loaded in turn. `inputSpans` includes repeats, while `uniqueToolSpans` counts each trace ID and span ID pair once across files. Conflicting attributions for the same pair stop the run with exit 2 and no partial report.
+
 ## Prepare the three inputs
 
-Capture all three for **one workload, environment and authorization context**, within an appropriate observation window. The policy scope labels this selection; the program cannot prove that the files actually share it.
+Capture all three for one workload, environment and authorization context, within an appropriate observation window. The policy scope labels this selection; the program cannot prove that the files actually share it.
 
 | Input | Exact v1 contract |
 | --- | --- |
 | `--catalog` | An object mapping caller-assigned server IDs to complete JSON-RPC 2.0 `tools/list` exports in the MCP `2026-07-28` response shape. Requires `id`, `resultType: "complete"`, nonnegative integer `ttlMs`, `cacheScope` (`public` or `private`), `tools`, and each tool's `name` and `inputSchema` with root `type: "object"`. A `nextCursor` member is rejected; exporters must first collect all pages into a complete inventory. Older response shapes are not auto-detected. |
-| `--trace` | One OTLP JSON trace payload with `resourceSpans` → `scopeSpans` → `spans`. Accepts native MCP `mcp.method.name` = `tools/call` or a GenAI `gen_ai.operation.name` = `execute_tool` span without an MCP method. When both markers are present they must agree. The tool name is `gen_ai.tool.name`; attach the **custom** attribute `toolscope.audit.server_id` to relevant tool execution spans, equal to the catalog server ID. Use OTLP `stringValue` for each attribute. Export the relevant MCP workload only. |
+| `--trace` | One OTLP JSON trace payload with `resourceSpans` → `scopeSpans` → `spans`. Accepts native MCP `mcp.method.name` = `tools/call` or a GenAI `gen_ai.operation.name` = `execute_tool` span without an MCP method. When both markers are present they must agree. The tool name is `gen_ai.tool.name`; attach the custom attribute `toolscope.audit.server_id` to relevant tool execution spans, equal to the catalog server ID. Use OTLP `stringValue` for each attribute. Export the relevant MCP workload only. |
 | `--policy` | `{ "schemaVersion": 1, "scope": "support-triage", "allow": [{ "server": "documents", "tool": "read" }] }`. Exact keys only; an empty `allow` explicitly approves no tools. |
 
 Use the server identity from the client instrumentation that actually dispatches a call. Do not derive it from the human-readable span name or guess it from the tool name. No vendor-specific field fallbacks are applied. Valid tool spans use OTLP hexadecimal trace and span IDs; repeat copies of the same identified span and attribution are counted once. Conflicting copies fail validation. An execution span without a server ID or tool name is reported as unattributed. Failed executions still count as observations: this audit does not prove the tool succeeded.
 
-Identity labels are printable nonempty strings no longer than 256 characters with no leading or trailing whitespace. Inputs are UTF-8 JSON files, each up to 32 MiB. Duplicate JSON members, duplicate catalog/policy entries, and malformed required structures are rejected. This is a validator for the consumed subset, not a general OTLP or MCP validator.
+Identity labels are printable nonempty strings no longer than 256 characters with no leading or trailing whitespace. Inputs are UTF-8 JSON files, each up to 32 MiB, with at most 100,000 spans across all trace files in one run. Duplicate JSON members, duplicate catalog/policy entries, and malformed required structures are rejected. This is a validator for the consumed subset, not a general OTLP or MCP validator.
 
 References: [MCP tools protocol](https://modelcontextprotocol.io/specification/2026-07-28/server/tools), [OTLP JSON encoding](https://opentelemetry.io/docs/specs/otlp/#json-protobuf-encoding), [OTel MCP conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/mcp.md), [OTel tool execution conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/execute-tool.md).
 
