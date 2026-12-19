@@ -20,7 +20,7 @@ The synthetic example exits `1`: `documents/read` is approved, `tickets/read` is
 
 ## Review overlapping exports
 
-If an evaluation crosses a log rotation, pass `--trace` once per distinct export. Repeating the same resolved file is rejected because it would inflate `inputSpans` without adding evidence. Keep the catalog and approval scope the same for all files.
+If an evaluation crosses a log rotation, pass `--trace` once per distinct export. A second path to the same file, including a hard link, would inflate `inputSpans` and is rejected. Export a closed log segment first. If the file changes during reading, the audit stops without printing a partial report. Keep the catalog and approval scope the same for all files.
 
 ```sh
 python toolscope_audit.py --catalog examples/catalog.json --policy examples/policy.json --trace first.json --trace second.json

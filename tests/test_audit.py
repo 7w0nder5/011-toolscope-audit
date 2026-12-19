@@ -5,11 +5,13 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from toolscope_audit import (
     audit,
     InputError,
     load,
+    load_trace_files,
     MAX_SPANS,
     METHOD,
     observe_traces,
@@ -213,6 +215,37 @@ class AuditTests(unittest.TestCase):
             result.stderr.rstrip(b"\r\n"),
             b"toolscope-audit: trace: duplicate trace file",
         )
+
+    def test_hardlinks_and_independent_exports_with_identical_bytes(self):
+        with TemporaryDirectory() as directory:
+            first = Path(directory) / "first.json"
+            second = Path(directory) / "second.json"
+            alias = Path(directory) / "alias.json"
+            first.write_text(json.dumps(self.trace), encoding="utf-8")
+            second.write_bytes(first.read_bytes())
+            alias.hardlink_to(first)
+            self.assertEqual(list(load_trace_files([first, second])), [self.trace, self.trace])
+            with self.assertRaisesRegex(InputError, "trace: duplicate trace file"):
+                list(load_trace_files([first, alias]))
+
+    def test_byte_limit_includes_the_exact_file_size(self):
+        with TemporaryDirectory() as directory, patch("toolscope_audit.LIMIT", 2):
+            path = Path(directory) / "trace.json"
+            path.write_bytes(b"{}")
+            self.assertEqual(load(path, "trace"), {})
+            path.write_bytes(b"{} ")
+            with self.assertRaisesRegex(InputError, "file exceeds"):
+                load(path, "trace")
+
+    def test_rotated_trace_cannot_produce_a_partial_report(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "current.json"
+            path.write_text("{}", encoding="utf-8")
+            original = path.stat()
+            path.write_text('{"resourceSpans":[]}', encoding="utf-8")
+            with patch.object(Path, "stat", side_effect=[path.stat(), original]):
+                with self.assertRaisesRegex(InputError, "trace: file changed during reading"):
+                    load(path, "trace")
 
     def test_cli_status_and_channels(self):
         cmd = [sys.executable, str(ROOT / "toolscope_audit.py")]

@@ -3,8 +3,10 @@
 import argparse
 from collections import Counter
 import json
+import os
 from pathlib import Path
 import re
+import stat
 import sys
 
 
@@ -51,12 +53,28 @@ def reject_constant(_):
     raise InputError("non-JSON constant")
 
 
-def load(path, kind):
+def snapshot(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def load(path, kind, *, seen=None):
     try:
-        require(path.is_file(), "expected a regular file")
+        initial = path.stat()
+        require(stat.S_ISREG(initial.st_mode), "expected a regular file")
         with path.open("rb") as file:
-            raw = file.read(LIMIT + 1)
-        require(len(raw) <= LIMIT, "file exceeds 32 MiB")
+            opened = os.fstat(file.fileno())
+            require(snapshot(initial) == snapshot(opened), "file changed before reading")
+            if seen is not None:
+                identity = (opened.st_dev, opened.st_ino) if opened.st_ino else path.resolve()
+                require(identity not in seen, "duplicate trace file")
+                seen.add(identity)
+            require(opened.st_size <= LIMIT, "file exceeds 32 MiB")
+            raw = file.read(opened.st_size + 1)
+            # Windows stat and fstat can report different ctimes for an unchanged file.
+            final = os.fstat(file.fileno())
+            require(len(raw) == opened.st_size and opened.st_ctime_ns == final.st_ctime_ns
+                    and snapshot(opened) == snapshot(final) == snapshot(path.stat()),
+                    "file changed during reading")
         return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object,
                           parse_constant=reject_constant)
     except InputError as exc:
@@ -209,14 +227,7 @@ def audit_traces(catalog, traces, policy):
 def load_trace_files(paths):
     seen = set()
     for path in paths:
-        try:
-            resolved = path.resolve(strict=True)
-        except OSError:
-            yield load(path, "trace")
-            continue
-        require(resolved not in seen, "trace: duplicate trace file")
-        seen.add(resolved)
-        yield load(path, "trace")
+        yield load(path, "trace", seen=seen)
 
 
 def main(argv=None):
