@@ -16,6 +16,8 @@ python toolscope_audit.py --catalog examples/catalog.json --trace examples/trace
 
 在 CI 中可以追加 `--expect-scope support-triage-demo`，把示例命令固定到 policy 中精确记录的授权范围。程序会在处理轨迹前，将该值与 policy 的 `scope` 精确比较；不相等时返回 `2` 且不输出报告。这个检查能发现选错 policy 文件，但不能证明轨迹在现实中确实来自该范围。
 
+例如，一次回归计划至少采集 100 次工具执行，可加 `--min-tool-spans 100`。只统计去重后能确定服务器和工具名的执行。数量不足时返回 2，同时保留已发现的违规项。样本数量不能代表对所有场景的覆盖程度。
+
 如果一次评估跨了两个日志文件，同一份授权清单下可以重复传入 `--trace`。例如在命令中使用 `--trace first.json --trace second.json`。请先导出已停止写入的日志。指向同一文件的多个路径（包括硬链接）会虚增 `inputSpans`，程序会拒绝读取。读取期间发生日志轮转或内容变动，程序也会停止。程序逐份读取，`inputSpans` 保留原始总数，`uniqueToolSpans` 会跨文件去重。同一对 trace ID 和 span ID 的工具归属冲突时，程序返回 `2`，不输出部分报告。
 
 目录需提供每台服务器完整、未分页的 `tools/list` 响应；轨迹使用 OTLP JSON。每个输入文件最多 32 MiB，一次运行的全部轨迹合计最多 100,000 个 span。对 MCP 工具执行 span，采集端必须显式写入自定义属性 `toolscope.audit.server_id`，其值与目录里的服务器 ID 完全一致。工具名来自 `gen_ai.tool.name`，操作由 `mcp.method.name` 或 `gen_ai.operation.name` 标识。请确保所有输入属于同一工作流、环境和授权身份；工具不会猜测或验证它们在现实中是否同源。[精确输入契约](README.md#prepare-the-three-inputs)

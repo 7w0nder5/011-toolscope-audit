@@ -190,11 +190,13 @@ def report_rows(keys, observed, counts=False):
             for server, tool in sorted(keys)]
 
 
-def audit(catalog, trace, policy, expected_scope=None):
-    return audit_traces(catalog, (trace,), policy, expected_scope)
+def audit(catalog, trace, policy, expected_scope=None, *, min_tool_spans=1):
+    return audit_traces(catalog, (trace,), policy, expected_scope, min_tool_spans=min_tool_spans)
 
 
-def audit_traces(catalog, traces, policy, expected_scope=None):
+def audit_traces(catalog, traces, policy, expected_scope=None, *, min_tool_spans=1):
+    require(type(min_tool_spans) is int and 1 <= min_tool_spans <= MAX_SPANS,
+            f"minimum tool spans must be between 1 and {MAX_SPANS}")
     exposed = parse_catalog(catalog)
     scope, allowed = parse_policy(policy)
     if expected_scope is not None:
@@ -202,22 +204,28 @@ def audit_traces(catalog, traces, policy, expected_scope=None):
         require(scope == expected_scope, "policy scope does not match --expect-scope")
     observed, unattributed, total = observe_traces(traces)
     known = set(observed)
+    attributed = sum(observed.values())
 
     reasons = []
     if unattributed:
         reasons.append("unattributed_tool_spans")
     if not known:
         reasons.append("no_attributed_tool_spans")
+    elif attributed < min_tool_spans:
+        reasons.append("insufficient_attributed_tool_spans")
     if known - exposed:
         reasons.append("observed_tools_missing_from_catalog")
     violations = known - allowed
     status = 2 if reasons else 1 if violations else 0
+    evidence = {"inputSpans": total, "uniqueToolSpans": attributed + unattributed,
+                "unattributedToolSpans": unattributed, "incompleteReasons": reasons}
+    if min_tool_spans > 1:
+        evidence.update(minToolSpans=min_tool_spans, attributedToolSpans=attributed)
     return status, {
         "schemaVersion": 1,
         "scope": scope,
         "status": ("no_observed_violation", "observed_violation", "incomplete_evidence")[status],
-        "evidence": {"inputSpans": total, "uniqueToolSpans": sum(observed.values()) + unattributed,
-                     "unattributedToolSpans": unattributed, "incompleteReasons": reasons},
+        "evidence": evidence,
         "observedTools": report_rows(known, observed, counts=True),
         "observedWithoutApproval": report_rows(violations, observed, counts=True),
         "observedNotInCatalog": report_rows(known - exposed, observed, counts=True),
@@ -234,18 +242,21 @@ def load_trace_files(paths):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--catalog", required=True, type=Path)
     parser.add_argument("--trace", required=True, type=Path, action="append",
                         help="OTLP JSON file. Repeat for exports in the same policy scope.")
     parser.add_argument("--policy", required=True, type=Path)
     parser.add_argument("--expect-scope",
                         help="Require the policy scope to equal this exact value.")
+    parser.add_argument("--min-tool-spans", type=int, default=1,
+                        help="Minimum distinct, attributed tool spans after deduplication.")
     args = parser.parse_args(argv)
     try:
         traces = load_trace_files(args.trace)
         status, report = audit_traces(load(args.catalog, "catalog"), traces,
-                                      load(args.policy, "policy"), args.expect_scope)
+                                      load(args.policy, "policy"), args.expect_scope,
+                                      min_tool_spans=args.min_tool_spans)
     except InputError as exc:
         print(f"toolscope-audit: {exc}", file=sys.stderr)
         return 2

@@ -164,6 +164,35 @@ class AuditTests(unittest.TestCase):
         with self.assertRaisesRegex(InputError, "duplicate policy tool"):
             self.run_audit()
 
+    def test_evidence_floor_excludes_overlapping_exports_and_background_spans(self):
+        self.spans.append({})
+        status, report = audit_traces(self.catalog, (self.trace, self.trace), self.policy,
+                                      min_tool_spans=3)
+        self.assertEqual(status, 2)
+        self.assertEqual(report["evidence"]["inputSpans"], 6)
+        self.assertEqual(report["evidence"]["attributedToolSpans"], 2)
+        self.assertEqual(report["evidence"]["minToolSpans"], 3)
+        self.assertEqual(report["evidence"]["incompleteReasons"],
+                         ["insufficient_attributed_tool_spans"])
+        self.assertEqual(report["observedWithoutApproval"], self.run_audit()[1]["observedWithoutApproval"])
+        self.assertEqual(audit(self.catalog, self.trace, self.policy, min_tool_spans=2)[0], 1)
+
+    def test_invalid_floor_does_not_consume_traces(self):
+        for count in (0, True, 1.5, MAX_SPANS + 1):
+            traces = iter([self.trace])
+            with self.assertRaisesRegex(InputError, "minimum tool spans"):
+                audit_traces(self.catalog, traces, self.policy, min_tool_spans=count)
+            self.assertIs(next(traces), self.trace)
+
+    def test_cli_sample_floor(self):
+        cmd = [sys.executable, str(ROOT / "toolscope_audit.py"),
+               "--catalog", str(ROOT / "examples/catalog.json"),
+               "--trace", str(ROOT / "examples/trace.json"),
+               "--policy", str(ROOT / "examples/policy.json"), "--min-tool-spans", "3"]
+        result = subprocess.run(cmd, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(json.loads(result.stdout)["evidence"]["attributedToolSpans"], 2)
+
     def test_expected_scope_binds_the_policy_before_trace_processing(self):
         self.assertEqual(
             audit_traces(self.catalog, (self.trace,), self.policy, self.policy["scope"]),

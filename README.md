@@ -26,6 +26,8 @@ python toolscope_audit.py --catalog examples/catalog.json --trace examples/trace
 
 `--expect-scope` compares the supplied value exactly with the policy's `scope` before any trace is processed. A mismatch exits `2` without a report. This check binds CI configuration to the policy label; it cannot prove that an exported trace came from that real-world scope.
 
+If a release check expects at least 100 tool executions, add `--min-tool-spans 100`. Only attributed executions with distinct trace and span IDs count. Short samples exit 2 and keep any observed violations in the report. This checks the sample size, not whether all tools or user workflows were exercised.
+
 ## Review overlapping exports
 
 If an evaluation crosses a log rotation, pass `--trace` once per distinct export. A second path to the same file, including a hard link, would inflate `inputSpans` and is rejected. Export a closed log segment first. If the file changes during reading, the audit stops without printing a partial report. Keep the catalog and approval scope the same for all files.
