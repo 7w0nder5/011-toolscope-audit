@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from toolscope_audit import (
     audit,
+    audit_traces,
     InputError,
     load,
     load_trace_files,
@@ -163,6 +164,18 @@ class AuditTests(unittest.TestCase):
         with self.assertRaisesRegex(InputError, "duplicate policy tool"):
             self.run_audit()
 
+    def test_expected_scope_binds_the_policy_before_trace_processing(self):
+        self.assertEqual(
+            audit_traces(self.catalog, (self.trace,), self.policy, self.policy["scope"]),
+            self.run_audit(),
+        )
+        unread = iter([{"resourceSpans": "must not be consumed"}])
+        with self.assertRaisesRegex(InputError, "policy scope does not match --expect-scope"):
+            audit_traces(self.catalog, unread, self.policy, "release-review")
+        self.assertEqual(next(unread), {"resourceSpans": "must not be consumed"})
+        with self.assertRaisesRegex(InputError, "invalid expected policy scope"):
+            audit_traces(self.catalog, (), self.policy, f" {self.policy['scope']}")
+
     def test_tool_payloads_excluded_and_output_independent_of_order(self):
         before = self.run_audit()
         self.spans[0]["attributes"].append({"key": "gen_ai.tool.call.arguments",
@@ -261,3 +274,21 @@ class AuditTests(unittest.TestCase):
         self.assertFalse(result.stdout)
         self.assertIn(b"policy:", result.stderr)
         self.assertNotIn(b".absent", result.stderr)
+
+    def test_cli_expected_scope_matches_exactly(self):
+        base = [sys.executable, str(ROOT / "toolscope_audit.py"),
+                "--catalog", str(ROOT / "examples/catalog.json"),
+                "--trace", str(ROOT / "examples/trace.json"),
+                "--policy", str(ROOT / "examples/policy.json"),
+                "--expect-scope"]
+        matched = subprocess.run(base + [self.policy["scope"]], capture_output=True, timeout=10)
+        self.assertEqual(matched.returncode, 1, matched.stderr)
+        self.assertEqual(json.loads(matched.stdout)["scope"], self.policy["scope"])
+
+        mismatched = subprocess.run(base + ["release-review"], capture_output=True, timeout=10)
+        self.assertEqual(mismatched.returncode, 2)
+        self.assertFalse(mismatched.stdout)
+        self.assertEqual(
+            mismatched.stderr.rstrip(b"\r\n"),
+            b"toolscope-audit: policy scope does not match --expect-scope",
+        )

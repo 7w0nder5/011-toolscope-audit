@@ -18,6 +18,14 @@ python toolscope_audit.py --catalog examples/catalog.json --trace examples/trace
 
 The synthetic example exits `1`: `documents/read` is approved, `tickets/read` is not, and `documents/search` is exposed but unobserved. Tool names are compared exactly together with their server IDs, so two servers can expose `read` without sharing an authorization.
 
+In CI, bind the command to the intended authorization scope so selecting a different policy file cannot silently relabel the report:
+
+```sh
+python toolscope_audit.py --catalog examples/catalog.json --trace examples/trace.json --policy examples/policy.json --expect-scope support-triage-demo
+```
+
+`--expect-scope` compares the supplied value exactly with the policy's `scope` before any trace is processed. A mismatch exits `2` without a report. This check binds CI configuration to the policy label; it cannot prove that an exported trace came from that real-world scope.
+
 ## Review overlapping exports
 
 If an evaluation crosses a log rotation, pass `--trace` once per distinct export. A second path to the same file, including a hard link, would inflate `inputSpans` and is rejected. Export a closed log segment first. If the file changes during reading, the audit stops without printing a partial report. Keep the catalog and approval scope the same for all files.
