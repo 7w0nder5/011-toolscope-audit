@@ -2,6 +2,10 @@
 
 对照本地的 MCP 工具目录、批准清单和 OpenTelemetry 轨迹，找出已观察到但未获批准的工具执行，以及已暴露但样本内未观察到的工具。程序不联网、不调用工具，也不修改权限。
 
+[English](README.md)
+
+[目录](examples/catalog.json) · [授权](examples/policy.json) · [轨迹](examples/trace.json) · [审计测试](tests/test_audit.py)
+
 ## 适用场景
 
 可以在 Agent 评估结束后的 CI、扩大工具授权前的审查，以及需要复现 MCP 调用清单的事件复盘中运行 ToolScope Audit。一个轨迹文件可包含多个 OTLP resource 和 instrumentation scope 分组；程序会合并其中的 span，并按 trace ID 与 span ID 去重重复导出。
@@ -27,3 +31,8 @@ python toolscope_audit.py --catalog examples/catalog.json --trace examples/trace
 - `2`：输入不合法或证据不足；证据不足时仍输出已知发现，不把缺失当成通过。
 
 报告不复制工具参数、结果和原始 span，但标识符仍应视情况脱敏。历史样本不能证明完整权限需求，故不应据此自动撤权。运行 `python -B -m unittest discover -s tests -v` 验证。另见 [英文文档](README.md) 和 [MIT 许可证](LICENSE)。
+
+
+---
+
+[全部项目](https://github.com/7w0nder5)　·　[持续集成](https://github.com/7w0nder5/011-toolscope-audit/actions)

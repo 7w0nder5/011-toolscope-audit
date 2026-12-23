@@ -4,6 +4,8 @@ An offline CI check for AI agents using MCP tools. Compare a tool catalog, an ap
 
 [中文说明](README.zh-CN.md)
 
+[Catalog](examples/catalog.json) · [Policy](examples/policy.json) · [Trace](examples/trace.json) · [Audit tests](tests/test_audit.py)
+
 ## When to use it
 
 Run ToolScope Audit in CI after an agent evaluation, before approving a broader tool policy, or during an incident review that needs a reproducible list of observed MCP calls. A single trace file may contain multiple OTLP resource and instrumentation-scope groups; the audit combines their spans and deduplicates repeated exports by trace and span ID.
@@ -69,3 +71,8 @@ Machine-readable JSON is written to stdout, consistently sorted by server and to
 Sampling, an incorrect scope, missing instrumentation, a forged export, or a stale catalog can all hide or misattribute behavior. A clean report means only that the supplied evidence did not show a violation. The tool neither invokes MCP tools nor changes any live policy.
 
 Run tests with `python -B -m unittest discover -s tests -v`. [MIT license](LICENSE).
+
+
+---
+
+[Project index](https://github.com/7w0nder5)　·　[CI runs](https://github.com/7w0nder5/011-toolscope-audit/actions)
