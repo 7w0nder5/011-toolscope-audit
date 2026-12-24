@@ -1,0 +1,28 @@
+{
+  "resourceSpans": [{"scopeSpans": [{"spans": [
+    {
+      "name": "re-exported execute_tool read",
+      "traceId": "0123456789abcdef0123456789abcdef",
+      "spanId": "0123456789abcdef",
+      "startTimeUnixNano": "1797292800000000000",
+      "endTimeUnixNano": "1797292801000000000",
+      "attributes": [
+        {"key": "mcp.method.name", "value": {"stringValue": "tools/call"}},
+        {"key": "gen_ai.tool.name", "value": {"stringValue": "read"}},
+        {"key": "toolscope.audit.server_id", "value": {"stringValue": "documents"}}
+      ]
+    },
+    {
+      "name": "execute_tool read",
+      "traceId": "11111111111111111111111111111111",
+      "spanId": "2222222222222222",
+      "startTimeUnixNano": "1797292802000000000",
+      "endTimeUnixNano": "1797292803000000000",
+      "attributes": [
+        {"key": "gen_ai.operation.name", "value": {"stringValue": "execute_tool"}},
+        {"key": "gen_ai.tool.name", "value": {"stringValue": "read"}},
+        {"key": "toolscope.audit.server_id", "value": {"stringValue": "documents"}}
+      ]
+    }
+  ]}]}]
+}

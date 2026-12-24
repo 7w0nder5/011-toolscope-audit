@@ -271,6 +271,30 @@ class AuditTests(unittest.TestCase):
             self.assertFalse(result.stdout)
             self.assertIn(b"conflicting duplicate", result.stderr)
 
+    def test_checked_in_rotation_example_deduplicates_and_keeps_new_evidence(self):
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "toolscope_audit.py"),
+             "--catalog", str(ROOT / "examples/catalog.json"),
+             "--policy", str(ROOT / "examples/policy.json"),
+             "--expect-scope", "support-triage-demo",
+             "--trace", str(ROOT / "examples/trace.json"),
+             "--trace", str(ROOT / "examples/trace-continued.json")],
+            capture_output=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertFalse(result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["evidence"], {
+            "inputSpans": 4,
+            "uniqueToolSpans": 3,
+            "unattributedToolSpans": 0,
+            "incompleteReasons": [],
+        })
+        self.assertEqual(report["observedTools"], [
+            {"server": "documents", "tool": "read", "spans": 2},
+            {"server": "tickets", "tool": "read", "spans": 1},
+        ])
+
     def test_repeating_the_same_trace_file_is_rejected(self):
         trace = str(ROOT / "examples/trace.json")
         result = subprocess.run(

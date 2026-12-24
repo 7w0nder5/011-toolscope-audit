@@ -48,6 +48,14 @@ python toolscope_audit.py --catalog examples/catalog.json --policy examples/poli
 
 Each file is loaded in turn. `inputSpans` includes repeats, while `uniqueToolSpans` counts each trace ID and span ID pair once across files. Conflicting attributions for the same pair stop the run with exit 2 and no partial report.
 
+The repository includes a second checked-in export with one repeated span and one new approved call. Reproduce rotation handling with real files:
+
+```sh
+python toolscope_audit.py --catalog examples/catalog.json --policy examples/policy.json --expect-scope support-triage-demo --trace examples/trace.json --trace examples/trace-continued.json
+```
+
+The command exits `1` because the original `tickets/read` call remains unapproved. Its evidence is `inputSpans: 4`, `uniqueToolSpans: 3`, `unattributedToolSpans: 0`; `documents/read` has `spans: 2`, proving that the repeated export is removed while the new span is retained. Tests execute this exact command and assert the report.
+
 ## Prepare the three inputs
 
 Capture all three for one workload, environment and authorization context, within an appropriate observation window. The policy scope labels this selection; the program cannot prove that the files actually share it.
