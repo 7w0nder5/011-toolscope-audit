@@ -30,6 +30,14 @@ python toolscope_audit.py --catalog examples/catalog.json --trace examples/trace
 
 If a release check expects at least 100 tool executions, add `--min-tool-spans 100`. Only attributed executions with distinct trace and span IDs count. Short samples exit 2 and keep any observed violations in the report. This checks the sample size, not whether all tools or user workflows were exercised.
 
+## Attach an audit to a review
+
+```sh
+python toolscope_audit.py --catalog examples/catalog.json --trace examples/trace.json --policy examples/policy.json --format markdown
+```
+
+The example exits `1`. The table separates the unapproved call to `tickets/read` from the exposed but unobserved `documents/search`. A tool can appear in several tables. With `--min-tool-spans 3` it exits `2` and shows both the evidence gap and the known violation. The report includes server and tool names. Check these identifiers before sharing.
+
 ## Review overlapping exports
 
 If an evaluation crosses a log rotation, pass `--trace` once per distinct export. A second path to the same file, including a hard link, would inflate `inputSpans` and is rejected. Export a closed log segment first. If the file changes during reading, the audit stops without printing a partial report. Keep the catalog and approval scope the same for all files.
@@ -58,7 +66,7 @@ References: [MCP tools protocol](https://modelcontextprotocol.io/specification/2
 
 ## Read the report
 
-Machine-readable JSON is written to stdout, consistently sorted by server and tool. Use `observedTools` as evidence for a policy review, not as an automatic replacement for the approved policy.
+By default, machine-readable JSON is written to stdout, consistently sorted by server and tool. Use `observedTools` as evidence for a policy review, not as an automatic replacement for the approved policy.
 
 | Exit | Meaning |
 | --- | --- |

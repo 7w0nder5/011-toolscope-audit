@@ -241,12 +241,57 @@ def load_trace_files(paths):
         yield load(path, "trace", seen=seen)
 
 
+def markdown(report):
+    """Render only aggregate evidence and public report fields."""
+    def cell(text):
+        # Labels can contain pipes, backticks, mentions and HTML. Keep the
+        # table structure independent of all untrusted names in the export.
+        body = "".join(c if c.isalnum() or c in " ._-" else f"&#{ord(c)};" for c in text)
+        return "<code>" + body + "</code>"
+
+    evidence = report["evidence"]
+    unique = evidence["uniqueToolSpans"]
+    missing = evidence["unattributedToolSpans"]
+    lines = ["# Tool permission audit", "", f"**{report['status']}**", "",
+             f"Policy scope {cell(report['scope'])}", "",
+             "| Input spans | Distinct tool spans | Attributed | Unattributed | Required attributed |",
+             "| ---: | ---: | ---: | ---: | ---: |",
+             f"| {evidence['inputSpans']} | {unique} | {unique - missing} | {missing} | "
+             f"{evidence.get('minToolSpans', 1)} |"]
+    if evidence["incompleteReasons"]:
+        lines.extend(["", "## Evidence gaps", ""])
+        lines.extend(f"- `{reason}`" for reason in evidence["incompleteReasons"])
+    for key, title in [
+        ("observedWithoutApproval", "Observed without approval"),
+        ("observedNotInCatalog", "Observed outside the catalog"),
+        ("exposedWithoutObservation", "Exposed without an observed call"),
+        ("exposedWithoutApproval", "Exposed without approval"),
+        ("approvedNotInCatalog", "Approved outside the catalog"),
+        ("observedTools", "All attributed calls"),
+    ]:
+        rows = report[key]
+        lines.extend(["", f"## {title} ({len(rows)})", ""])
+        if not rows:
+            lines.append("No entries.")
+            continue
+        counted = "spans" in rows[0]
+        lines.extend(["| Server | Tool |" + (" Spans |" if counted else ""),
+                      "| --- | --- |" + (" ---: |" if counted else "")])
+        for row in rows:
+            count = f" {row['spans']} |" if counted else ""
+            lines.append(f"| {cell(row['server'])} | {cell(row['tool'])} |{count}")
+    lines.extend(["", "The lists overlap. Unobserved tools require review before changing permissions."])
+    return "\n".join(lines) + "\n"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--catalog", required=True, type=Path)
     parser.add_argument("--trace", required=True, type=Path, action="append",
                         help="OTLP JSON file. Repeat for exports in the same policy scope.")
     parser.add_argument("--policy", required=True, type=Path)
+    parser.add_argument("--format", choices=("json", "markdown"), default="json",
+                        help="Choose the report format without changing the exit status.")
     parser.add_argument("--expect-scope",
                         help="Require the policy scope to equal this exact value.")
     parser.add_argument("--min-tool-spans", type=int, default=1,
@@ -260,7 +305,8 @@ def main(argv=None):
     except InputError as exc:
         print(f"toolscope-audit: {exc}", file=sys.stderr)
         return 2
-    sys.stdout.buffer.write((json.dumps(report, indent=2, ensure_ascii=True) + "\n").encode("ascii"))
+    output = markdown(report) if args.format == "markdown" else json.dumps(report, indent=2, ensure_ascii=True) + "\n"
+    sys.stdout.buffer.write(output.encode("utf-8"))
     return status
 
 

@@ -13,6 +13,7 @@ from toolscope_audit import (
     InputError,
     load,
     load_trace_files,
+    markdown,
     MAX_SPANS,
     METHOD,
     observe_traces,
@@ -35,6 +36,35 @@ class AuditTests(unittest.TestCase):
 
     def run_audit(self):
         return audit(self.catalog, self.trace, self.policy)
+
+    def test_markdown_uses_aggregates_and_encodes_names_as_text(self):
+        _, report = self.run_audit()
+        report["scope"] = "演示|`<b>&@here"
+        report["observedTools"][0]["tool"] = "read|[x](url)"
+        text = markdown(report)
+        self.assertIn("演示&#124;&#96;&#60;b&#62;&#38;&#64;here", text)
+        self.assertIn("read&#124;&#91;x&#93;&#40;url&#41;", text)
+        self.assertNotIn("<b>", text)
+        self.assertNotIn("@here", text)
+        self.assertIn("Observed without approval (1)", text)
+        self.assertIn("| <code>tickets</code> | <code>read</code> | 1 |", text)
+
+    def test_markdown_cli_preserves_status_and_incomplete_evidence(self):
+        command = [sys.executable, str(ROOT / "toolscope_audit.py"), "--format", "markdown",
+                   "--catalog", str(ROOT / "examples/catalog.json"),
+                   "--trace", str(ROOT / "examples/trace.json"),
+                   "--policy", str(ROOT / "examples/policy.json")]
+        for minimum, expected in [(1, 1), (3, 2)]:
+            result = subprocess.run(command + ["--min-tool-spans", str(minimum)], capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, expected)
+            self.assertFalse(result.stderr)
+            self.assertIn(f"| 2 | 2 | 2 | 0 | {minimum} |", result.stdout.decode("utf-8"))
+            self.assertEqual(b"insufficient_attributed_tool_spans" in result.stdout, expected == 2)
+            self.assertIn(b"Observed without approval (1)", result.stdout)
+        invalid = subprocess.run(command + ["--min-tool-spans", "0"], capture_output=True, timeout=10)
+        self.assertEqual(invalid.returncode, 2)
+        self.assertFalse(invalid.stdout)
+        self.assertTrue(invalid.stderr)
 
     def test_same_tool_on_two_servers_is_not_same_permission(self):
         status, report = self.run_audit()

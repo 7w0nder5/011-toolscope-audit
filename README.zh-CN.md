@@ -18,6 +18,16 @@ python toolscope_audit.py --catalog examples/catalog.json --trace examples/trace
 
 示例故意返回 `1`：`documents/read` 已获批准，`tickets/read` 没有。工具同名并不代表授权相同。`documents/search` 没出现在样本里，只列为人工审查项。
 
+## 把结果放进评审记录
+
+```sh
+python toolscope_audit.py --catalog examples/catalog.json --trace examples/trace.json --policy examples/policy.json --format markdown
+```
+
+示例返回 `1`。报告把实际发生的未授权调用 `tickets/read` 和目录中开放但未观察到调用的 `documents/search` 分开列出，同一个工具可出现在多张表中。再加 `--min-tool-spans 3`，两条调用不足三条，程序返回 `2`，仍会列出已观察到的未授权调用。报告中保留了服务和工具名称，分享前请检查这些标识符。
+
+## 在持续集成中使用
+
 在 CI 中可以追加 `--expect-scope support-triage-demo`，把示例命令固定到 policy 中精确记录的授权范围。程序会在处理轨迹前，将该值与 policy 的 `scope` 精确比较；不相等时返回 `2` 且不输出报告。这个检查能发现选错 policy 文件，但不能证明轨迹在现实中确实来自该范围。
 
 例如，一次回归计划至少采集 100 次工具执行，可加 `--min-tool-spans 100`。只统计去重后能确定服务器和工具名的执行。数量不足时返回 2，同时保留已发现的违规项。样本数量不能代表对所有场景的覆盖程度。
